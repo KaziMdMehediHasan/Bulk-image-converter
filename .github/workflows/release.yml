@@ -1,0 +1,52 @@
+# Builds the installers on every version tag (v1.2.3) or by hand from the Actions tab.
+# A DMG can only be made on macOS, so the Mac packages come from the macOS runners:
+# macos-14 is Apple Silicon (arm64), macos-13 is Intel (x64). Each runner builds its own
+# architecture, which is also the only one npm installs sharp's prebuilt binary for.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Facet-windows
+          path: release/Facet-Setup-*.exe
+
+  mac:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-13
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:mac:${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Facet-macos-${{ matrix.arch }}
+          path: |
+            release/Facet-*-${{ matrix.arch }}.dmg
+            release/Facet-*-${{ matrix.arch }}.zip

@@ -1,0 +1,9 @@
+node_modules
+out
+release
+*.tsbuildinfo
+
+# local scratch
+smoke-out/
+.DS_Store
+Thumbs.db

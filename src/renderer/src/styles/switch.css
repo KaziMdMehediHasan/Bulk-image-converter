@@ -1,0 +1,82 @@
+/* ---------- Facet · liquid-glass toggle ----------
+   Everything the Switch/Toggle components draw. The knob is a clear capsule taller than the track
+   whose backdrop runs through the #switch displacement filter (Switch.tsx): the body mildly
+   magnifies what lies beneath and the rim refracts outward, so over the ON track a band of the page
+   wraps the teal and the knob reads as glass in both positions. No drawn rim: the edge is only the
+   bent backdrop, plus the track colour pooling along the inner edge on the side it overhangs. */
+
+/* Labelled wrapper: switch + caption. */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.switch {
+  width: 50px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.25);
+  border: 1px solid var(--stroke);
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.2s;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+/* Liquid-glass toggle: the knob is a clear capsule taller than the track, with no drawn rim: its
+   edge is only the bent track seen through the backdrop filter, plus the track colour pooling along
+   the inner edge on the side it overhangs, as light through a thick glass wall. Knob 30×20 on a
+   50×14 track: 3px proud top and bottom, 1px past each end. The offsets are measured from the
+   track's padding box, inside its 1px border, hence -4/-2 rather than -3/-1.
+   Travel = 50 + 2 - 30 = 22px (KNOB_TRAVEL in Switch.tsx). */
+.switch {
+  overflow: visible;
+}
+.switch__knob {
+  position: absolute;
+  top: -4px;
+  left: -2px;
+  width: 30px;
+  height: 20px;
+  border-radius: 999px;
+  transform-origin: 50% 50%;
+  background: rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: url(#switch) brightness(1.12) saturate(1.2);
+  backdrop-filter: url(#switch) brightness(1.12) saturate(1.2);
+  box-shadow:
+    0 6px 14px -6px rgba(0, 0, 0, 0.5),
+    0 1px 3px -1px rgba(0, 0, 0, 0.3),
+    inset 7px 0 6px -5px rgba(68, 69, 69, 0.55);
+  transition: box-shadow 0.25s;
+}
+.switch.is-on .switch__knob {
+  box-shadow:
+    0 6px 14px -6px rgba(0, 0, 0, 0.5),
+    0 1px 3px -1px rgba(0, 0, 0, 0.3),
+    inset -7px 0 6px -5px rgba(var(--accent-rgb), 0.85);
+}
+:root[data-theme='light'] .switch__knob {
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow:
+    0 8px 18px -8px rgba(68, 69, 69, 0.4),
+    0 1px 3px -1px rgba(68, 69, 69, 0.18),
+    inset 7px 0 6px -5px rgba(68, 69, 69, 0.3);
+}
+:root[data-theme='light'] .switch.is-on .switch__knob {
+  box-shadow:
+    0 8px 18px -8px rgba(68, 69, 69, 0.4),
+    0 1px 3px -1px rgba(68, 69, 69, 0.18),
+    inset -7px 0 6px -5px rgba(var(--accent-rgb), 0.85);
+}
+:root[data-effects='lite'] .switch__knob {
+  -webkit-backdrop-filter: url(#switch);
+  backdrop-filter: url(#switch);
+}
+.switch.is-on {
+  background: var(--accent);
+}
