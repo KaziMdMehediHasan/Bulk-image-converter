@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { memo } from 'react'
 import { AlertCircle, ArrowRight, Check, FileImage, Folder, ListChecks, RotateCcw, Scaling, Trash2, X } from 'lucide-react'
 import { Button, Empty, Glass, Progress, Spinner } from './ui'
 import { formatBytes, formatName, outputFormatName, useApp } from '../store'
@@ -61,7 +62,8 @@ export function ResultsTab({
   )
 }
 
-function JobRow({ job, file, onCompare }: { job: Job; file?: ImageFile; onCompare: (job: Job) => void }): JSX.Element {
+// Memoised for the same reason as the Convert tiles: one job's progress must not render every row.
+const JobRow = memo(function JobRow({ job, file, onCompare }: { job: Job; file?: ImageFile; onCompare: (job: Job) => void }): JSX.Element {
   const thumb = job.outputThumb ?? file?.thumb
   const delta = file && job.outputSize ? ((job.outputSize - file.size) / file.size) * 100 : null
   const working = job.status === 'queued' || job.status === 'working'
@@ -147,7 +149,7 @@ function JobRow({ job, file, onCompare }: { job: Job; file?: ImageFile; onCompar
       </div>
     </Glass>
   )
-}
+})
 
 function stageText(j: Job): string {
   switch (j.stage) {

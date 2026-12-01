@@ -10,6 +10,7 @@ import type {
   Settings,
   WindowEffect
 } from '../shared/types'
+import type { JobsPatch } from '../shared/jobs'
 
 type Unsub = () => void
 
@@ -43,7 +44,7 @@ const api = {
   retryJob: (id: string): Promise<void> => ipcRenderer.invoke('jobs:retry', id),
   removeJob: (id: string): Promise<void> => ipcRenderer.invoke('jobs:remove', id),
   clearFinished: (): Promise<void> => ipcRenderer.invoke('jobs:clear-finished'),
-  onJobsUpdate: (cb: (jobs: Job[]) => void): Unsub => on<[Job[]]>('jobs:update', cb),
+  onJobsUpdate: (cb: (patch: JobsPatch) => void): Unsub => on<[JobsPatch]>('jobs:update', cb),
 
   modelStatus: (model: BgModel): Promise<ModelStatus> => ipcRenderer.invoke('model:status', model),
   ensureModel: (model: BgModel): Promise<ModelStatus> => ipcRenderer.invoke('model:ensure', model),

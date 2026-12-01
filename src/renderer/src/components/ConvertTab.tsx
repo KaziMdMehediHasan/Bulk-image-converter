@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import {
   AlertCircle,
   Check,
@@ -155,7 +155,7 @@ export function ConvertTab({
 
           <div className="files fade-up">
             {files.map((f) => (
-              <Tile key={f.id} file={f} job={latest.get(f.id)} onRemove={() => onRemove(f.id)} onCompare={onCompare} />
+              <Tile key={f.id} file={f} job={latest.get(f.id)} onRemove={onRemove} onCompare={onCompare} />
             ))}
           </div>
         </>
@@ -323,7 +323,9 @@ export function ConvertTab({
   )
 }
 
-function Tile({
+// Memoised: while a batch runs, the job list updates many times a second, and only the tiles whose
+// own job changed should render (unchanged jobs keep their identity, see applyJobsPatch).
+const Tile = memo(function Tile({
   file,
   job,
   onRemove,
@@ -331,7 +333,7 @@ function Tile({
 }: {
   file: ImageFile
   job?: Job
-  onRemove: () => void
+  onRemove: (id: string) => void
   onCompare: (job: Job) => void
 }): JSX.Element {
   const working = job && (job.status === 'queued' || job.status === 'working')
@@ -346,7 +348,7 @@ function Tile({
           {done ? outputFormatName(job.output) : formatName(file.format)}
         </Chip>
         {!working && (
-          <button className="tile__remove" title="Remove from list" onClick={onRemove}>
+          <button className="tile__remove" title="Remove from list" onClick={() => onRemove(file.id)}>
             <X size={14} />
           </button>
         )}
@@ -401,4 +403,4 @@ function Tile({
       {failed && <div className="tile__err">{job.error}</div>}
     </Glass>
   )
-}
+})

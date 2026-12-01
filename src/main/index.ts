@@ -1,11 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import sharp from 'sharp'
-import { ensureModel, getModelStatus } from './bgremove'
-import { preview, probe } from './convert'
 import { Queue } from './queue'
-import { getSettings, saveSettings } from './settings'
+import { flushSettings, getSettings, saveSettings } from './settings'
 import {
   INPUT_EXTENSIONS,
   type AppInfo,
@@ -18,6 +15,16 @@ import {
 
 const isWin = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
+
+// The image engine (sharp, ~70 ms to load) and the model code are not needed to show the window,
+// so they are loaded on first use; `warmUp` below pulls them in once the window is on screen, so
+// the first dropped image does not pay for it either.
+const loadConvert = (): Promise<typeof import('./convert')> => import('./convert')
+const loadBgRemove = (): Promise<typeof import('./bgremove')> => import('./bgremove')
+
+// The window is frameless with its own controls; building Electron's default menu is wasted work.
+// macOS keeps it: the app menu supplies the standard shortcuts there.
+if (!isMac) Menu.setApplicationMenu(null)
 
 let mainWindow: BrowserWindow | null = null
 const queue = new Queue()
@@ -40,22 +47,25 @@ function send(channel: string, ...args: unknown[]): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, ...args)
 }
 
-function isImagePath(p: string): boolean {
-  const ext = path.extname(p).slice(1).toLowerCase()
-  return INPUT_EXTENSIONS.includes(ext) && fs.existsSync(p)
+function hasImageExt(p: string): boolean {
+  return INPUT_EXTENSIONS.includes(path.extname(p).slice(1).toLowerCase())
 }
 
-/** Expands folders to the image files inside them (one level), keeps files as they are. */
-function expandPaths(paths: string[]): string[] {
+function isImagePath(p: string): boolean {
+  return hasImageExt(p) && fs.existsSync(p)
+}
+
+/** Expands folders to the image files inside them (one level), keeps files as they are. Async:
+ *  a dropped folder can hold thousands of entries and must not stall the main process. */
+async function expandPaths(paths: string[]): Promise<string[]> {
   const out: string[] = []
   for (const p of paths) {
     try {
-      if (fs.statSync(p).isDirectory()) {
-        for (const f of fs.readdirSync(p)) {
-          const full = path.join(p, f)
-          if (isImagePath(full)) out.push(full)
-        }
-      } else if (isImagePath(p)) {
+      const st = await fs.promises.stat(p)
+      if (st.isDirectory()) {
+        const entries = await fs.promises.readdir(p, { withFileTypes: true })
+        for (const e of entries) if (e.isFile() && hasImageExt(e.name)) out.push(path.join(p, e.name))
+      } else if (hasImageExt(p)) {
         out.push(p)
       }
     } catch {
@@ -125,7 +135,11 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+    // Load the image engine while the user is still looking at the window.
+    setTimeout(() => void loadConvert().catch(() => undefined), 300)
+  })
   mainWindow.on('maximize', () => send('window:maximized', true))
   mainWindow.on('unmaximize', () => send('window:maximized', false))
   mainWindow.on('closed', () => {
@@ -154,11 +168,11 @@ function createWindow(): void {
 function registerIpc(): void {
   ipcMain.handle(
     'app:info',
-    (): AppInfo => ({
+    async (): Promise<AppInfo> => ({
       version: app.getVersion(),
       platform: process.platform,
       userData: app.getPath('userData'),
-      sharp: sharp.versions.sharp
+      sharp: (await import('sharp')).default.versions.sharp
     })
   )
 
@@ -173,13 +187,13 @@ function registerIpc(): void {
   ipcMain.handle('window:effect', () => activeEffect)
 
   ipcMain.handle('files:probe', async (_e, paths: string[]) => {
-    const files = expandPaths(paths)
+    const [files, { probe }] = await Promise.all([expandPaths(paths), loadConvert()])
     // Probe in small parallel batches: thumbnails are cheap but a hundred at once is not.
     const out = []
     for (let i = 0; i < files.length; i += 6) out.push(...(await Promise.all(files.slice(i, i + 6).map(probe))))
     return out
   })
-  ipcMain.handle('files:preview', (_e, file: string, size?: number) => preview(file, size))
+  ipcMain.handle('files:preview', async (_e, file: string, size?: number) => (await loadConvert()).preview(file, size))
   ipcMain.handle('files:pick', async () => {
     if (!mainWindow) return []
     const r = await dialog.showOpenDialog(mainWindow, {
@@ -205,10 +219,10 @@ function registerIpc(): void {
       const blob = (await item.getType(type)) as Blob
       const ext = type === 'image/jpeg' ? 'jpg' : type.slice(6)
       const dir = path.join(app.getPath('userData'), 'clipboard')
-      fs.mkdirSync(dir, { recursive: true })
+      await fs.promises.mkdir(dir, { recursive: true })
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
       const file = path.join(dir, `Pasted ${stamp}.${ext}`)
-      fs.writeFileSync(file, Buffer.from(await blob.arrayBuffer()))
+      await fs.promises.writeFile(file, Buffer.from(await blob.arrayBuffer()))
       return file
     }
     return null
@@ -223,12 +237,12 @@ function registerIpc(): void {
   ipcMain.handle('jobs:retry', (_e, id: string) => queue.retry(id))
   ipcMain.handle('jobs:remove', (_e, id: string) => queue.remove(id))
   ipcMain.handle('jobs:clear-finished', () => queue.clearFinished())
-  queue.on('update', (jobs) => send('jobs:update', jobs))
+  queue.on('update', (patch) => send('jobs:update', patch))
 
-  ipcMain.handle('model:status', (_e, model: BgModel) => getModelStatus(model))
+  ipcMain.handle('model:status', async (_e, model: BgModel) => (await loadBgRemove()).getModelStatus(model))
   ipcMain.handle('model:ensure', async (_e, model: BgModel) => {
     try {
-      return await ensureModel(model, (p) => send('model:progress', p))
+      return await (await loadBgRemove()).ensureModel(model, (p) => send('model:progress', p))
     } catch (e) {
       send('model:progress', { model, stage: 'Failed', percent: 0, error: (e as Error).message })
       throw e
@@ -287,4 +301,7 @@ app.on('window-all-closed', () => {
   if (!isMac) app.quit()
 })
 
-app.on('before-quit', () => queue.cancelAll())
+app.on('before-quit', () => {
+  queue.cancelAll()
+  flushSettings()
+})

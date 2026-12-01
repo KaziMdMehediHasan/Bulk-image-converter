@@ -38,10 +38,39 @@ export function getSettings(): Settings {
   return cache
 }
 
+let writeTimer: ReturnType<typeof setTimeout> | null = null
+let writing: Promise<void> = Promise.resolve()
+
+/**
+ * Settings change in memory at once and reach the disk a moment later, asynchronously: dragging the
+ * quality slider saves on every step, and a synchronous write per step blocked the main process.
+ */
 export function saveSettings(patch: Partial<Settings>): Settings {
   const next = { ...getSettings(), ...patch }
   cache = next
-  fs.mkdirSync(path.dirname(file()), { recursive: true })
-  fs.writeFileSync(file(), JSON.stringify(next, null, 2))
+  if (writeTimer) clearTimeout(writeTimer)
+  writeTimer = setTimeout(() => {
+    writeTimer = null
+    const data = JSON.stringify(cache, null, 2)
+    writing = writing
+      .then(async () => {
+        await fs.promises.mkdir(path.dirname(file()), { recursive: true })
+        await fs.promises.writeFile(file(), data)
+      })
+      .catch(() => undefined)
+  }, 250)
   return next
+}
+
+/** Writes a pending change now; called when the app quits so nothing is lost. */
+export function flushSettings(): void {
+  if (!writeTimer) return
+  clearTimeout(writeTimer)
+  writeTimer = null
+  try {
+    fs.mkdirSync(path.dirname(file()), { recursive: true })
+    fs.writeFileSync(file(), JSON.stringify(cache, null, 2))
+  } catch {
+    /* nothing to do at quit */
+  }
 }

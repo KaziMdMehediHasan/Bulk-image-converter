@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
-import { convert } from './convert'
+import type { JobsPatch } from '@shared/jobs'
 import type { ConvertOptions, Job, JobStage } from '@shared/types'
 
 let seq = 0
@@ -10,10 +10,12 @@ const newId = (): string => `job-${Date.now().toString(36)}-${(seq++).toString(3
  * Runs conversions with a concurrency cap. Background-removal inference is also serialised inside
  * `removeBackground`, so a cap of 2 or 3 keeps the machine responsive either way.
  */
-export class Queue extends EventEmitter<{ update: [Job[]] }> {
+export class Queue extends EventEmitter<{ update: [JobsPatch] }> {
   jobs: Job[] = []
   private running = new Set<string>()
   private cancelled = new Set<string>()
+  /** Jobs changed since the last update message. */
+  private dirty = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | null = null
   maxConcurrent = 2
 
@@ -28,7 +30,7 @@ export class Queue extends EventEmitter<{ update: [Job[]] }> {
       options
     }))
     this.jobs.push(...added)
-    this.emitUpdate()
+    this.emitUpdate(...added)
     this.pump()
     return added
   }
@@ -39,7 +41,7 @@ export class Queue extends EventEmitter<{ update: [Job[]] }> {
     if (j.status === 'queued') {
       j.status = 'cancelled'
       j.finishedAt = Date.now()
-      this.emitUpdate()
+      this.emitUpdate(j)
     } else if (j.status === 'working') {
       this.cancelled.add(id)
     }
@@ -56,7 +58,7 @@ export class Queue extends EventEmitter<{ update: [Job[]] }> {
     j.progress = 0
     j.error = undefined
     j.stage = undefined
-    this.emitUpdate()
+    this.emitUpdate(j)
     this.pump()
   }
 
@@ -84,15 +86,17 @@ export class Queue extends EventEmitter<{ update: [Job[]] }> {
     job.status = 'working'
     job.startedAt = Date.now()
     job.progress = 2
-    this.emitUpdate()
+    this.emitUpdate(job)
 
     const stageProgress: Record<JobStage, number> = { reading: 5, removing: 20, encoding: 65, writing: 92 }
     const onStage = (s: JobStage): void => {
       job.stage = s
       job.progress = stageProgress[s]
-      this.emitUpdate()
+      this.emitUpdate(job)
     }
     try {
+      // Loaded on first use: the image engine is not needed to show the window.
+      const { convert } = await import('./convert')
       const r = await convert(job.input, job.options, onStage, () => this.cancelled.has(job.id))
       if (this.cancelled.has(job.id)) throw new Error('cancelled')
       Object.assign(job, r)
@@ -108,17 +112,23 @@ export class Queue extends EventEmitter<{ update: [Job[]] }> {
       job.finishedAt = Date.now()
       this.cancelled.delete(job.id)
       this.running.delete(job.id)
-      this.emitUpdate()
+      this.emitUpdate(job)
       this.pump()
     }
   }
 
-  /** Coalesce bursts of progress into one IPC message per frame. */
-  private emitUpdate(): void {
+  /**
+   * Coalesce bursts of progress into one IPC message per frame, carrying only the jobs that changed
+   * (each job holds a base64 thumbnail, so resending the whole list per tick grows with the batch).
+   */
+  private emitUpdate(...changed: Job[]): void {
+    for (const j of changed) this.dirty.add(j.id)
     if (this.timer) return
     this.timer = setTimeout(() => {
       this.timer = null
-      this.emit('update', this.jobs)
+      const dirty = this.dirty
+      this.dirty = new Set()
+      this.emit('update', { ids: this.jobs.map((j) => j.id), changed: this.jobs.filter((j) => dirty.has(j.id)) })
     }, 16)
   }
 }

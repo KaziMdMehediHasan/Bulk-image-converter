@@ -50,8 +50,20 @@ src/
     assets/        displacement maps for the glass filters (generated, see tools/)
   shared/        types shared by all three
 tests/           Vitest unit tests
-tools/           glassmap.py / edgemap.py – regenerate the knob and scroll-edge displacement maps (commands in their headers)
+tools/           startup-bench.mjs – launches the built app several times and reports time to first paint and to an interactive UI (`node tools/startup-bench.mjs`)
+                 glassmap.py / edgemap.py – regenerate the knob and scroll-edge displacement maps (commands in their headers)
                  appicon.py – regenerates build/icon.png (1024, macOS) and build/icon.ico (Windows)
 ```
 
 Models and settings live in `%APPDATA%\Facet` (`models/`, `settings.json`).
+
+## Performance notes
+
+Following Electron's performance guide, measured with `tools/startup-bench.mjs`:
+
+- The default application menu is not built on Windows and Linux (`Menu.setApplicationMenu(null)`).
+- sharp, the model code and ONNX Runtime load on first use, not at startup; sharp is warmed up just after the window appears.
+- The main process does no synchronous disk work on hot paths: folders are expanded asynchronously and settings are written debounced.
+- Queue updates are sent as patches (only the jobs that changed), and tiles and result rows are memoised.
+- The Results and Settings tabs and the compare view are separate chunks, loaded when the renderer is idle.
+- All three bundles are minified.

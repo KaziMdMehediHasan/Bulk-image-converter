@@ -1,22 +1,30 @@
 import type { JSX } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus } from 'lucide-react'
 import { animateEnter } from './lib/useDrop'
 import { pickEffects, readDeviceCaps } from './lib/effects'
 import { Background } from './components/Background'
-import { CompareModal } from './components/CompareModal'
 import { ConvertTab } from './components/ConvertTab'
 import { ModelOverlay } from './components/ModelOverlay'
 import { Nav } from './components/Nav'
-import { ResultsTab } from './components/ResultsTab'
-import { SettingsTab } from './components/SettingsTab'
 import { TitleBar } from './components/TitleBar'
 import { Toasts, type ToastItem } from './components/Toasts'
 import { Glass } from './components/ui'
 import { AppContext, type Tab, type ToastKind } from './store'
+import { applyJobsPatch } from '@shared/jobs'
 import type { ConvertOptions, ImageFile, Job, ModelProgress, Settings } from '@shared/types'
 
 const TAB_ORDER: Tab[] = ['convert', 'results', 'settings']
+
+// Only the Convert tab is needed for the first paint. The other tabs and the compare view are split
+// out and fetched when the browser is idle (or at once if the user gets there first), so their code,
+// their first render and the IPC calls they make on mount stay out of startup.
+const loadResults = (): Promise<typeof import('./components/ResultsTab')> => import('./components/ResultsTab')
+const loadSettings = (): Promise<typeof import('./components/SettingsTab')> => import('./components/SettingsTab')
+const loadCompare = (): Promise<typeof import('./components/CompareModal')> => import('./components/CompareModal')
+const ResultsTab = lazy(() => loadResults().then((m) => ({ default: m.ResultsTab })))
+const SettingsTab = lazy(() => loadSettings().then((m) => ({ default: m.SettingsTab })))
+const CompareModal = lazy(() => loadCompare().then((m) => ({ default: m.CompareModal })))
 
 export default function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>('convert')
@@ -28,6 +36,17 @@ export default function App(): JSX.Element {
   const [adding, setAdding] = useState(false)
   const [modelDl, setModelDl] = useState<ModelProgress | null>(null)
   const [compare, setCompare] = useState<Job | null>(null)
+  // Secondary tabs mount once the browser is idle after startup, or as soon as they are opened.
+  const [secondary, setSecondary] = useState(false)
+  useEffect(() => {
+    const id = requestIdleCallback(
+      () => {
+        void Promise.all([loadResults(), loadSettings(), loadCompare()]).then(() => setSecondary(true))
+      },
+      { timeout: 1500 }
+    )
+    return () => cancelIdleCallback(id)
+  }, [])
   const toastId = useRef(0)
   const dragDepth = useRef(0)
   const panes = useRef<Record<Tab, HTMLDivElement | null>>({ convert: null, results: null, settings: null })
@@ -91,7 +110,7 @@ export default function App(): JSX.Element {
   useEffect(() => {
     void window.api.getSettings().then(setSettings)
     void window.api.listJobs().then(setJobs)
-    const offJobs = window.api.onJobsUpdate((j) => setJobs([...j]))
+    const offJobs = window.api.onJobsUpdate((patch) => setJobs((cur) => applyJobsPatch(cur, patch)))
     const offOpen = window.api.onFilesOpen((paths) => void addPaths(paths))
     const offModel = window.api.onModelProgress((p) => setModelDl(p.percent >= 100 || p.error ? null : p))
     return () => {
@@ -224,6 +243,11 @@ export default function App(): JSX.Element {
     }
   }, [])
 
+  // Stable callbacks, so memoised tiles and rows are not re-rendered by a new function each time.
+  const removeFile = useCallback((id: string) => setFiles((f) => f.filter((x) => x.id !== id)), [])
+  const clearFiles = useCallback(() => setFiles([]), [])
+  const closeCompare = useCallback(() => setCompare(null), [])
+
   const updateSettings = useCallback(async (patch: Partial<Settings>) => {
     const next = await window.api.saveSettings(patch)
     setSettings(next)
@@ -322,17 +346,19 @@ export default function App(): JSX.Element {
                     jobs={jobs}
                     adding={adding}
                     onAdd={addPaths}
-                    onRemove={(id) => setFiles((f) => f.filter((x) => x.id !== id))}
-                    onClear={() => setFiles([])}
+                    onRemove={removeFile}
+                    onClear={clearFiles}
                     onConvert={convertFiles}
                     onCompare={setCompare}
                   />
                 </div>
                 <div className="tabpane" hidden={tab !== 'results'} ref={(el) => void (panes.current.results = el)}>
-                  <ResultsTab jobs={jobs} files={files} onCompare={setCompare} />
+                  <Suspense fallback={null}>
+                    {(secondary || tab === 'results') && <ResultsTab jobs={jobs} files={files} onCompare={setCompare} />}
+                  </Suspense>
                 </div>
                 <div className="tabpane" hidden={tab !== 'settings'} ref={(el) => void (panes.current.settings = el)}>
-                  <SettingsTab />
+                  <Suspense fallback={null}>{(secondary || tab === 'settings') && <SettingsTab />}</Suspense>
                 </div>
               </div>
             </main>
@@ -349,7 +375,11 @@ export default function App(): JSX.Element {
         </div>
       )}
       {modelDl && <ModelOverlay progress={modelDl} />}
-      {compare && <CompareModal job={compare} file={files.find((f) => f.id === compare.fileId)} onClose={() => setCompare(null)} />}
+      {compare && (
+        <Suspense fallback={null}>
+          <CompareModal job={compare} file={files.find((f) => f.id === compare.fileId)} onClose={closeCompare} />
+        </Suspense>
+      )}
     </>
   )
 }
