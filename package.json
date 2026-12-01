@@ -12,13 +12,13 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist": "electron-vite build && electron-builder --win",
-    "dist:mac": "electron-vite build && electron-builder --mac",
-    "dist:linux": "electron-vite build && electron-builder --linux",
+    "dist": "electron-vite build && electron-builder --win --publish never",
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
+    "dist:linux": "electron-vite build && electron-builder --linux --publish never",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dist:mac:arm64": "electron-vite build && electron-builder --mac --arm64",
-    "dist:mac:x64": "electron-vite build && electron-builder --mac --x64"
+    "dist:mac:arm64": "electron-vite build && electron-builder --mac --arm64 --publish never",
+    "dist:mac:x64": "electron-vite build && electron-builder --mac --x64 --publish never"
   },
   "build": {
     "appId": "io.facet.converter",
